@@ -1,11 +1,13 @@
 {
   "domain": "ha_viomi_cn",
   "name": "Viomi CN (云米家电)",
-  "codeowners": [],
+  "codeowners": [
+    "@haoxian2023"
+  ],
   "config_flow": true,
-  "documentation": "https://github.com/yourname/ha-viomi-cn",
+  "documentation": "https://github.com/haoxian2023/ha-viomi-cn",
   "iot_class": "cloud_polling",
-  "issue_tracker": "https://github.com/yourname/ha-viomi-cn/issues",
+  "issue_tracker": "https://github.com/haoxian2023/ha-viomi-cn/issues",
   "requirements": [],
   "version": "3.0.0"
 }
