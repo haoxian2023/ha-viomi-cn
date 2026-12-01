@@ -31,13 +31,17 @@ from .api import (
     ViomiAuthError,
     async_fetch_devices,
     async_login_with_password,
+    async_login_with_sms,
+    async_send_sms_code,
 )
 from .const import (
     CONF_API_URL,
     CONF_CUSTOM_ENTITIES,
     CONF_DEVICES,
+    CONF_LOGIN_METHOD,
     CONF_MOBILE,
     CONF_PASSWORD,
+    CONF_SMS_CODE,
     CONF_TOKEN,
     CONF_USER_ID,
     DEFAULT_API_URL,
@@ -46,6 +50,9 @@ from .const import (
 from .device_profile import ViomiDeviceInfo, resolve_profile, supported_device_types
 
 _LOGGER = logging.getLogger(__name__)
+
+LOGIN_PASSWORD = "password"
+LOGIN_SMS = "sms"
 
 
 # --- helpers -----------------------------------------------------------------
@@ -160,6 +167,30 @@ def _custom_entities_to_text(raw: dict[str, list[dict[str, Any]]]) -> str:
     return json.dumps(raw, ensure_ascii=False, indent=2)
 
 
+async def _send_sms(mobile: str) -> None:
+    """Ask the Viomi backend to text a login code to *mobile*."""
+    session = aiohttp.ClientSession()
+    try:
+        await async_send_sms_code(session, mobile)
+    finally:
+        await session.close()
+
+
+async def _login_with_sms(mobile: str, code: str) -> dict[str, Any]:
+    """Exchange an SMS code for a token, then fetch the device list."""
+    session = aiohttp.ClientSession()
+    try:
+        token = await async_login_with_sms(session, mobile, code)
+        raw = await async_fetch_devices(session, token)
+    finally:
+        await session.close()
+    return {
+        "token": token,
+        "user_id": "",
+        "devices": [ViomiDeviceInfo.from_api(dev) for dev in raw],
+    }
+
+
 # --- config flow -------------------------------------------------------------
 
 
@@ -174,15 +205,40 @@ class ViomiConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._api_url: str = DEFAULT_API_URL
         self._login_info: dict[str, Any] | None = None
         self._reauth_entry: config_entries.ConfigEntry | None = None
+        self._login_method: str = LOGIN_PASSWORD
 
-    # -- step 1: mobile + password ------------------------------------------
+    # -- step 1: choose login method ----------------------------------------
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        """Pick how to authenticate: password or SMS code."""
+        if user_input is not None:
+            method = user_input.get(CONF_LOGIN_METHOD, LOGIN_PASSWORD)
+            self._api_url = user_input.get(CONF_API_URL, DEFAULT_API_URL)
+            if method == LOGIN_SMS:
+                return await self.async_step_sms()
+            return await self.async_step_password()
+
+        return self.async_show_form(
+            step_id="user",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_LOGIN_METHOD, default=LOGIN_PASSWORD
+                    ): vol.In({LOGIN_PASSWORD: "手机号 + 密码", LOGIN_SMS: "短信验证码"}),
+                    vol.Optional(CONF_API_URL, default=DEFAULT_API_URL): str,
+                }
+            ),
+        )
+
+    # -- password login ------------------------------------------------------
+
+    async def async_step_password(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
             mobile = user_input[CONF_MOBILE].strip()
             password = user_input[CONF_PASSWORD]
-            self._api_url = user_input.get(CONF_API_URL, DEFAULT_API_URL)
             try:
                 self._login_info = await _login(mobile, password)
             except ViomiAuthError as err:
@@ -198,6 +254,7 @@ class ViomiConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             else:
                 self._mobile = mobile
                 self._password = password
+                self._login_method = LOGIN_PASSWORD
                 if self._reauth_entry is not None:
                     return await self._async_finish_reauth()
                 if not self._login_info["devices"]:
@@ -206,15 +263,69 @@ class ViomiConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     return await self.async_step_device()
 
         return self.async_show_form(
-            step_id="user",
+            step_id="password",
             data_schema=vol.Schema(
                 {
                     vol.Required(CONF_MOBILE): str,
                     vol.Required(CONF_PASSWORD): str,
-                    vol.Optional(CONF_API_URL, default=DEFAULT_API_URL): str,
                 }
             ),
             errors=errors,
+        )
+
+    # -- SMS code login ------------------------------------------------------
+
+    async def async_step_sms(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        """Request an SMS code, then exchange it for a token."""
+        errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {}
+
+        if user_input is not None:
+            mobile = user_input[CONF_MOBILE].strip()
+            self._mobile = mobile
+
+            if user_input.get(CONF_SMS_CODE):
+                # Second pass: the user pasted the code they received.
+                try:
+                    self._login_info = await _login_with_sms(
+                        mobile, user_input[CONF_SMS_CODE].strip()
+                    )
+                except ViomiAuthError as err:
+                    _LOGGER.warning("Viomi SMS login failed: %s", err)
+                    errors["base"] = "invalid_sms_code"
+                except aiohttp.ClientError:
+                    errors["base"] = "cannot_connect"
+                else:
+                    self._password = None
+                    self._login_method = LOGIN_SMS
+                    if self._reauth_entry is not None:
+                        return await self._async_finish_reauth()
+                    if not self._login_info["devices"]:
+                        errors["base"] = "no_devices"
+                    else:
+                        return await self.async_step_device()
+            else:
+                # First pass: send the code and ask for it.
+                try:
+                    await _send_sms(mobile)
+                except ViomiApiError as err:
+                    _LOGGER.warning("Viomi SMS send failed: %s", err)
+                    errors["base"] = "sms_send_failed"
+                except aiohttp.ClientError:
+                    errors["base"] = "cannot_connect"
+                else:
+                    placeholders["mobile"] = mobile
+
+        return self.async_show_form(
+            step_id="sms",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_MOBILE, default=self._mobile or ""): str,
+                    vol.Optional(CONF_SMS_CODE, default=""): str,
+                }
+            ),
+            errors=errors,
+            description_placeholders=placeholders,
         )
 
     # -- step 2: pick which devices to import -------------------------------

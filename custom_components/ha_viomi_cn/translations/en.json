@@ -3,11 +3,26 @@
     "step": {
       "user": {
         "title": "Sign in to Viomi",
-        "description": "Enter the mobile number and password bound to your Viomi app account. After signing in, **every device** on the account is listed and you choose which ones to import (no packet capture or manual token needed).",
+        "description": "Choose how to sign in. After signing in, **every device** on the account is listed and you choose which ones to import (no packet capture or manual token needed).",
+        "data": {
+          "login_method": "Login method",
+          "api_url": "API URL (usually unchanged)"
+        }
+      },
+      "password": {
+        "title": "Mobile number and password",
+        "description": "Enter the mobile number and password bound to your Viomi app account.",
         "data": {
           "mobile": "Mobile number",
-          "password": "Password",
-          "api_url": "API URL (usually unchanged)"
+          "password": "Password"
+        }
+      },
+      "sms": {
+        "title": "SMS verification code",
+        "description": "The first submission sends a code to the mobile number; fill in the code and submit again to sign in. {mobile}",
+        "data": {
+          "mobile": "Mobile number",
+          "sms_code": "Code (leave empty first time)"
         }
       },
       "device": {
@@ -28,6 +43,8 @@
     "error": {
       "invalid_credentials": "Invalid mobile number or password",
       "login_failed": "Sign-in failed, please try again later",
+      "invalid_sms_code": "Invalid or expired verification code",
+      "sms_send_failed": "Could not send the verification code",
       "no_devices": "No devices found on this account",
       "no_device_selected": "Select at least one device",
       "cannot_connect": "Cannot reach the Viomi servers",

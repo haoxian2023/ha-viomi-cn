@@ -15,6 +15,7 @@ CONF_MOBILE = "mobile"
 CONF_PASSWORD = "password"
 CONF_USER_ID = "user_id"
 CONF_SMS_CODE = "sms_code"
+CONF_LOGIN_METHOD = "login_method"
 # Multi-device support: mapping of did -> {name, model, product_type, online}.
 # Lives in entry.options after the config flow / options flow (account-level).
 CONF_DEVICES = "devices"
