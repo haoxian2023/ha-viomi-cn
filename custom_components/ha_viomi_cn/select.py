@@ -1,4 +1,8 @@
-"""Select platform for the Viomi Air Conditioner integration."""
+"""Select platform for the Viomi (云米) integration.
+
+Builds one select per :class:`ViomiSelectDescription` the device profile
+declares, so a new device class needs no changes here.
+"""
 from __future__ import annotations
 
 from homeassistant.components.select import SelectEntity
@@ -6,71 +10,43 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import (
-    FRESH_AIR_MAP,
-    FRESH_AIR_MAP_REV,
-    LR_SWING_MAP,
-    LR_SWING_MAP_REV,
-    PROP_FRESH_AIR,
-    PROP_LR_SWING_MODE,
-    PROP_LR_SWING_ON,
-)
 from .entity import ViomiEntity
+from .entity_descriptions import ViomiSelectDescription
 
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
-    entities = []
-    for coordinator in entry.runtime_data.coordinators.values():
-        entities.extend(
-            [
-                ViomiLRSwingSelect(coordinator),
-                ViomiFreshAirSelect(coordinator),
-            ]
-        )
+    entities = [
+        ViomiSelect(coordinator, description)
+        for coordinator in entry.runtime_data.coordinators.values()
+        for description in coordinator.profile.selects()
+    ]
     async_add_entities(entities)
 
 
-class ViomiLRSwingSelect(ViomiEntity, SelectEntity):
-    """左右扫风功能 - left/right louvre position/sweep."""
+class ViomiSelect(ViomiEntity, SelectEntity):
+    """An enum property exposed as a select."""
 
-    _attr_name = "左右扫风功能"
-    _attr_options = list(LR_SWING_MAP.values())
-
-    def __init__(self, coordinator) -> None:
-        super().__init__(coordinator, "lr_swing_mode")
+    def __init__(self, coordinator, description: ViomiSelectDescription) -> None:
+        super().__init__(coordinator, description.key)
+        self._description = description
+        self._attr_name = description.name
+        self._attr_icon = description.icon
+        self._attr_options = list(description.options_map.values())
+        self._attr_entity_registry_enabled_default = (
+            description.entity_registry_enabled_default
+        )
 
     @property
     def current_option(self) -> str | None:
-        return LR_SWING_MAP.get(self._value(PROP_LR_SWING_MODE))
+        value = self._description.read(self.coordinator.data or {})
+        return self._description.options_map.get(value)
 
     async def async_select_option(self, option: str) -> None:
-        mode_value = LR_SWING_MAP_REV[option]
-        await self.coordinator.async_set_properties(
-            {
-                PROP_LR_SWING_MODE: mode_value,
-                # Modes 6-9 sweep, 0-5 are fixed positions - same rule the
-                # original flow used to derive the swing-on sub-property.
-                PROP_LR_SWING_ON: mode_value > 5,
-            }
-        )
-
-
-class ViomiFreshAirSelect(ViomiEntity, SelectEntity):
-    """新风功能 - fresh-air fan speed."""
-
-    _attr_name = "新风功能"
-    _attr_options = list(FRESH_AIR_MAP.values())
-
-    def __init__(self, coordinator) -> None:
-        super().__init__(coordinator, "fresh_air")
-
-    @property
-    def current_option(self) -> str | None:
-        return FRESH_AIR_MAP.get(self._value(PROP_FRESH_AIR))
-
-    async def async_select_option(self, option: str) -> None:
-        await self.coordinator.async_set_properties(
-            {PROP_FRESH_AIR: FRESH_AIR_MAP_REV[option]}
-        )
+        reverse = {label: value for value, label in self._description.options_map.items()}
+        value = reverse[option]
+        values = {self._description.prop: value}
+        if self._description.extra_on is not None:
+            values.update(self._description.extra_on(value))
+        await self.coordinator.async_set_properties(values)

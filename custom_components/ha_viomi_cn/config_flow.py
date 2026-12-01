@@ -1,19 +1,20 @@
-"""Config flow for the Viomi Air Conditioner integration.
+"""Config flow for the Viomi (云米) integration.
 
-Password-based login: the user provides the mobile number and account
-password. The integration logs in against ``withPwd.json``
-(account=<plaintext mobile>&pwd=<md5(password)>, verified against the live
-backend), then lists the account's air conditioners and lets the user pick
-*which of them* to import - any subset, including just one.
+Flow shape:
 
-One config entry = one account. The password is stored on the entry (same
-practice as most credential integrations) so token expiry can self-heal
-transparently: keep-alive -> loginRefresh -> password re-login, and only a
-password change forces a manual re-auth. The device selection can be changed
-later through the options flow.
+1. ``user``    — mobile + password. Any device type is accepted; the account's
+                 *whole* device list is fetched, not just air conditioners.
+2. ``device``  — every discovered device is listed with the profile that will
+                 drive it, and the user picks which ones to import.
+
+The options flow can later change the selection and declare **custom
+entities** (a raw ``(siid, piid)`` exposed as sensor/switch/select/button),
+which is how a device class without a dedicated profile still gets useful
+entities without writing Python.
 """
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
@@ -30,10 +31,10 @@ from .api import (
     ViomiAuthError,
     async_fetch_devices,
     async_login_with_password,
-    filter_airconditioners,
 )
 from .const import (
     CONF_API_URL,
+    CONF_CUSTOM_ENTITIES,
     CONF_DEVICES,
     CONF_MOBILE,
     CONF_PASSWORD,
@@ -42,25 +43,46 @@ from .const import (
     DEFAULT_API_URL,
     DOMAIN,
 )
+from .device_profile import ViomiDeviceInfo, resolve_profile, supported_device_types
 
 _LOGGER = logging.getLogger(__name__)
 
 
-def _device_options(devices: list[dict[str, Any]]) -> dict[str, str]:
+# --- helpers -----------------------------------------------------------------
+
+
+def _profile_label(device: ViomiDeviceInfo) -> str:
+    """Which profile will handle this device (best effort, never raises)."""
+    try:
+        return resolve_profile(device).display_name or "通用设备"
+    except Exception:  # noqa: BLE001 - purely cosmetic in the UI
+        return "未知"
+
+
+def _device_options(devices: list[ViomiDeviceInfo]) -> dict[str, str]:
     """{did: label} for the multi-select UI."""
-    return {
-        dev["did"]: f"{dev['name']} ({dev['model']}){' [离线]' if not dev['online'] else ''}"
-        for dev in devices
-    }
+    options: dict[str, str] = {}
+    for device in devices:
+        status = "" if device.online else " · 离线"
+        options[device.did] = (
+            f"{device.name or device.did} "
+            f"[{_profile_label(device)}]{status}"
+        )
+    return options
 
 
 def _selected_to_map(
-    selected: list[str], devices: list[dict[str, Any]]
-) -> dict[str, dict[str, str]]:
-    """Turn the list of selected dids into the persisted {did: {name, model}} map."""
-    by_did = {dev["did"]: dev for dev in devices}
+    selected: list[str], devices: list[ViomiDeviceInfo]
+) -> dict[str, dict[str, Any]]:
+    """Turn the list of selected dids into the persisted device map."""
+    by_did = {device.did: device for device in devices}
     return {
-        did: {"name": by_did[did].get("name", ""), "model": by_did[did].get("model", "")}
+        did: {
+            "name": by_did[did].name,
+            "model": by_did[did].model,
+            "product_type": by_did[did].product_type,
+            "online": by_did[did].online,
+        }
         for did in selected
         if did in by_did
     }
@@ -71,17 +93,80 @@ async def _login(mobile: str, password: str) -> dict[str, Any]:
     session = aiohttp.ClientSession()
     try:
         info = await async_login_with_password(session, mobile, password)
-        devices = filter_airconditioners(await async_fetch_devices(session, info["token"]))
+        raw = await async_fetch_devices(session, info["token"])
     finally:
         await session.close()
-    info["devices"] = devices
+    info["devices"] = [ViomiDeviceInfo.from_api(dev) for dev in raw]
     return info
 
 
-class ViomiAirconConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
-    """Handle a config flow for Viomi Air Conditioner."""
+@callback
+def _device_select_schema(
+    devices: list[ViomiDeviceInfo], prefill: list[str]
+) -> vol.Schema:
+    return vol.Schema(
+        {
+            vol.Required(CONF_DEVICES, default=prefill): cv.multi_select(
+                _device_options(devices)
+            )
+        }
+    )
 
-    VERSION = 4
+
+def _parse_custom_entities(raw: str) -> dict[str, list[dict[str, Any]]]:
+    """Parse the JSON custom-entity field into ``{did: [entity, ...]}``.
+
+    Accepted shape::
+
+        {
+          "1000000000": [
+            {"platform": "sensor", "name": "电量", "prop": [4, 1],
+             "device_class": "battery", "unit_of_measurement": "%"},
+            {"platform": "switch", "name": "童锁", "prop": [5, 1]},
+            {"platform": "select", "name": "模式", "prop": [2, 2],
+             "options": {"0": "关闭", "1": "自动"}},
+            {"platform": "button", "name": "重置滤芯", "set_props": {"8,1": true}}
+          ]
+        }
+    """
+    text = (raw or "").strip()
+    if not text:
+        return {}
+    try:
+        data = json.loads(text)
+    except ValueError as err:
+        raise ValueError(f"JSON 解析失败：{err}") from err
+    if not isinstance(data, dict):
+        raise ValueError("自定义实体必须是 {\"设备ID\": [ ... ]} 形式的对象")
+    parsed: dict[str, list[dict[str, Any]]] = {}
+    for did, items in data.items():
+        if not isinstance(items, list):
+            raise ValueError(f"设备 {did} 的自定义实体必须是数组")
+        for index, item in enumerate(items):
+            if not isinstance(item, dict):
+                raise ValueError(f"设备 {did} 的第 {index + 1} 项必须是对象")
+            if "platform" not in item or "name" not in item:
+                raise ValueError(
+                    f"设备 {did} 的第 {index + 1} 项缺少 platform 或 name"
+                )
+        parsed[str(did)] = items
+    return parsed
+
+
+def _custom_entities_to_text(raw: dict[str, list[dict[str, Any]]]) -> str:
+    """Render the stored custom entities back into the editable text field."""
+    if not raw:
+        return ""
+    return json.dumps(raw, ensure_ascii=False, indent=2)
+
+
+# --- config flow -------------------------------------------------------------
+
+
+class ViomiConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+    """Handle a config flow for the Viomi integration."""
+
+    VERSION = 5
 
     def __init__(self) -> None:
         self._mobile: str | None = None
@@ -90,7 +175,7 @@ class ViomiAirconConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._login_info: dict[str, Any] | None = None
         self._reauth_entry: config_entries.ConfigEntry | None = None
 
-    # -- initial step: mobile + password ------------------------------------
+    # -- step 1: mobile + password ------------------------------------------
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         errors: dict[str, str] = {}
@@ -116,7 +201,7 @@ class ViomiAirconConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 if self._reauth_entry is not None:
                     return await self._async_finish_reauth()
                 if not self._login_info["devices"]:
-                    errors["base"] = "no_aircon"
+                    errors["base"] = "no_devices"
                 else:
                     return await self.async_step_device()
 
@@ -132,12 +217,12 @@ class ViomiAirconConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-    # -- second step: pick which air conditioners to import ------------------
+    # -- step 2: pick which devices to import -------------------------------
 
     async def async_step_device(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         errors: dict[str, str] = {}
         info = self._login_info or {}
-        devices: list[dict[str, Any]] = info.get("devices") or []
+        devices: list[ViomiDeviceInfo] = info.get("devices") or []
         if user_input is not None:
             selected: list[str] = list(user_input.get(CONF_DEVICES) or [])
             if not selected:
@@ -156,20 +241,27 @@ class ViomiAirconConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         CONF_USER_ID: info.get("user_id", ""),
                         CONF_API_URL: self._api_url,
                     },
-                    options={CONF_DEVICES: _selected_to_map(selected, devices)},
+                    options={
+                        CONF_DEVICES: _selected_to_map(selected, devices),
+                        CONF_CUSTOM_ENTITIES: {},
+                    },
                 )
 
         return self.async_show_form(
             step_id="device",
             data_schema=_device_select_schema(devices, []),
             errors=errors,
-            description_placeholders={"count": str(len(devices))},
+            description_placeholders={
+                "count": str(len(devices)),
+                "profiles": "、".join(
+                    name for _, name in supported_device_types()
+                ),
+            },
         )
 
-    # -- re-auth -------------------------------------------------------------
+    # -- re-auth ------------------------------------------------------------
     # Triggered by ConfigEntryAuthFailed. First try the stored password
-    # silently; if that works the user never sees anything (the abort happens
-    # before any form is shown). Only a wrong/changed password shows the form.
+    # silently; only a wrong/changed password shows the form.
 
     async def async_step_reauth(self, entry_data: dict[str, Any]) -> FlowResult:
         entry_id = self.context.get("entry_id")
@@ -188,7 +280,9 @@ class ViomiAirconConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._mobile = mobile
         return await self.async_step_reauth_confirm()
 
-    async def async_step_reauth_confirm(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
             password = user_input[CONF_PASSWORD]
@@ -210,7 +304,7 @@ class ViomiAirconConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
     async def _async_finish_reauth(self) -> FlowResult:
-        """Persist the renewed token and keep the existing device selection."""
+        """Persist the renewed token and keep the existing selection."""
         entry = self._reauth_entry
         assert entry is not None
         info = self._login_info or {}
@@ -232,12 +326,18 @@ class ViomiAirconConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     def async_get_options_flow(
         config_entry: config_entries.ConfigEntry,
     ) -> "ViomiOptionsFlow":
-        """Get the options flow for this handler."""
         return ViomiOptionsFlow()
 
 
+# --- options flow ------------------------------------------------------------
+
+
 class ViomiOptionsFlow(config_entries.OptionsFlow):
-    """Change which air conditioners of the account are imported."""
+    """Change which devices are imported and declare custom entities."""
+
+    def __init__(self) -> None:
+        self._devices: list[ViomiDeviceInfo] = []
+        self._fetch_error = False
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         entry = self.config_entry
@@ -245,61 +345,82 @@ class ViomiOptionsFlow(config_entries.OptionsFlow):
         current: dict[str, dict] = dict(
             entry.options.get(CONF_DEVICES) or entry.data.get(CONF_DEVICES) or {}
         )
+        current_custom = entry.options.get(CONF_CUSTOM_ENTITIES) or {}
 
-        devices = self._current_as_devices(current)
-        if user_input is None:
-            # Live-fetch the account's AC list so newly bound devices show up.
+        if not self._devices:
+            # Live-fetch the account's full device list so newly bound devices
+            # (of any type) show up.
             try:
                 session = aiohttp.ClientSession()
                 try:
-                    devices = filter_airconditioners(
-                        await async_fetch_devices(session, entry.data[CONF_TOKEN])
-                    )
+                    raw = await async_fetch_devices(session, entry.data[CONF_TOKEN])
                 finally:
                     await session.close()
+                self._devices = [ViomiDeviceInfo.from_api(dev) for dev in raw]
             except (ViomiAuthError, ViomiApiError, aiohttp.ClientError) as err:
-                _LOGGER.warning("Options flow device fetch failed, using stored list: %s", err)
+                _LOGGER.warning(
+                    "Options flow device fetch failed, using stored list: %s", err
+                )
+                self._devices = self._current_as_devices(current)
+                self._fetch_error = True
                 errors["base"] = "device_fetch_failed"
-            if not devices and not current:
-                return self.async_abort(reason="no_aircon")
+
+        if not self._devices and not current:
+            return self.async_abort(reason="no_devices")
 
         if user_input is not None:
             selected: list[str] = list(user_input.get(CONF_DEVICES) or [])
             if not selected:
                 errors["base"] = "no_device_selected"
             else:
-                return self.async_create_entry(
-                    data={CONF_DEVICES: _selected_to_map(selected, devices)}
-                )
+                try:
+                    custom = _parse_custom_entities(
+                        user_input.get(CONF_CUSTOM_ENTITIES) or ""
+                    )
+                except ValueError as err:
+                    errors["base"] = "invalid_custom_entities"
+                    errors["_detail"] = str(err)  # surfaced in the log only
+                    _LOGGER.warning("自定义实体配置无效: %s", err)
+                else:
+                    # Drop custom entities for devices that are no longer kept.
+                    custom = {did: v for did, v in custom.items() if did in selected}
+                    return self.async_create_entry(
+                        data={
+                            CONF_DEVICES: _selected_to_map(selected, self._devices),
+                            CONF_CUSTOM_ENTITIES: custom,
+                        }
+                    )
 
         return self.async_show_form(
             step_id="init",
-            data_schema=_device_select_schema(devices, [str(did) for did in current]),
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_DEVICES, default=[str(did) for did in current]
+                    ): cv.multi_select(_device_options(self._devices)),
+                    vol.Optional(
+                        CONF_CUSTOM_ENTITIES,
+                        default=_custom_entities_to_text(current_custom),
+                    ): vol.All(str, vol.Length(max=20000)),
+                }
+            ),
             errors=errors,
-            description_placeholders={"count": str(len(devices))},
+            description_placeholders={
+                "count": str(len(self._devices)),
+                "profiles": "、".join(name for _, name in supported_device_types()),
+            },
         )
 
     @staticmethod
-    def _current_as_devices(current: dict[str, dict]) -> list[dict[str, Any]]:
-        """Rebuild the fetch-devices shape from the stored selection map."""
+    def _current_as_devices(current: dict[str, dict]) -> list[ViomiDeviceInfo]:
+        """Rebuild the device-list shape from the stored selection map."""
         return [
-            {"did": str(did), "name": info.get("name", str(did)),
-             "model": info.get("model", ""), "online": True}
+            ViomiDeviceInfo(
+                did=str(did),
+                name=info.get("name", str(did)),
+                model=info.get("model", ""),
+                product_type=info.get("product_type", ""),
+                online=bool(info.get("online", True)),
+            )
             for did, info in current.items()
         ]
-
-
-# -- schema helpers -----------------------------------------------------------
-
-
-@callback
-def _device_select_schema(
-    devices: list[dict[str, Any]], prefill: list[str]
-) -> vol.Schema:
-    return vol.Schema(
-        {
-            vol.Required(CONF_DEVICES, default=prefill): cv.multi_select(
-                _device_options(devices)
-            )
-        }
-    )

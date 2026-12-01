@@ -1,4 +1,4 @@
-"""Shared base entity for the Viomi Air Conditioner integration."""
+"""Shared base entity for the Viomi (云米) integration."""
 from __future__ import annotations
 
 from typing import Any
@@ -11,7 +11,7 @@ from .coordinator import ViomiCoordinator
 
 
 class ViomiEntity(CoordinatorEntity[ViomiCoordinator]):
-    """Base class: ties every platform entity to one HA device (one AC unit)."""
+    """Base class: ties every platform entity to one HA device."""
 
     _attr_has_entity_name = True
 
@@ -25,7 +25,7 @@ class ViomiEntity(CoordinatorEntity[ViomiCoordinator]):
             name=coordinator.device_name,
         )
 
-    def _value(self, prop: tuple[int, int]) -> Any:
+    def _value(self, prop: tuple[int, int] | None) -> Any:
         """Return a device property value with invalid null strings normalized.
 
         Some Viomi cloud responses use the literal string ``"none"`` for
@@ -33,6 +33,8 @@ class ViomiEntity(CoordinatorEntity[ViomiCoordinator]):
         example temperature sensors) must return ``None`` rather than a string,
         otherwise state restoration/update raises ValueError.
         """
+        if prop is None:
+            return None
         value = (self.coordinator.data or {}).get(prop)
         if isinstance(value, str) and value.lower() in {"none", "null", ""}:
             return None

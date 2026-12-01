@@ -1,60 +1,52 @@
-"""Sensor platform for the Viomi Air Conditioner integration."""
+"""Sensor platform for the Viomi (云米) integration.
+
+Builds one sensor per :class:`ViomiSensorDescription` the device profile
+declares, so a new device class needs no changes here.
+"""
 from __future__ import annotations
 
-from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
+from homeassistant.components.sensor import SensorEntity
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import PROP_ROOM_TEMP, PROP_UNKNOWN_ATTR
 from .entity import ViomiEntity
+from .entity_descriptions import ViomiSensorDescription
 
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
-    entities = []
-    for coordinator in entry.runtime_data.coordinators.values():
-        entities.extend(
-            [
-                ViomiTemperatureSensor(coordinator),
-                ViomiUnknownAttrSensor(coordinator),
-            ]
-        )
+    entities = [
+        ViomiSensor(coordinator, description)
+        for coordinator in entry.runtime_data.coordinators.values()
+        for description in coordinator.profile.sensors()
+    ]
     async_add_entities(entities)
 
 
-class ViomiTemperatureSensor(ViomiEntity, SensorEntity):
-    """室内温度 - standalone sensor, matches the original flow's 'attr' node
-    (which also fed climate.current_temperature)."""
+class ViomiSensor(ViomiEntity, SensorEntity):
+    """A read-only value from the device."""
 
-    _attr_name = "室内温度"
-    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
-    _attr_device_class = SensorDeviceClass.TEMPERATURE
-
-    def __init__(self, coordinator) -> None:
-        super().__init__(coordinator, "room_temp")
-
-    @property
-    def native_value(self):
-        return self._value(PROP_ROOM_TEMP)
-
-
-class ViomiUnknownAttrSensor(ViomiEntity, SensorEntity):
-    """未知属性 - raw passthrough of (siid8, piid10).
-
-    The original flow never determined what this property represents
-    either (it was simply dumped into a generic sensor named "未知属性").
-    Disabled by default since it's not actionable.
-    """
-
-    _attr_name = "未知属性"
-    _attr_entity_registry_enabled_default = False
-
-    def __init__(self, coordinator) -> None:
-        super().__init__(coordinator, "unknown_attr")
+    def __init__(self, coordinator, description: ViomiSensorDescription) -> None:
+        super().__init__(coordinator, description.key)
+        self._description = description
+        self._attr_name = description.name
+        self._attr_icon = description.icon
+        self._attr_entity_registry_enabled_default = (
+            description.entity_registry_enabled_default
+        )
+        if description.device_class:
+            self._attr_device_class = description.device_class
+        if description.unit_of_measurement:
+            self._attr_native_unit_of_measurement = description.unit_of_measurement
+        if description.state_class:
+            self._attr_state_class = description.state_class
+        if description.suggested_display_precision is not None:
+            self._attr_suggested_display_precision = (
+                description.suggested_display_precision
+            )
 
     @property
     def native_value(self):
-        return self._value(PROP_UNKNOWN_ATTR)
+        return self._description.read(self.coordinator.data or {})

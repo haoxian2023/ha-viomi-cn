@@ -385,7 +385,7 @@ async def async_fetch_devices(
     return devices
 
 
-def filter_airconditioners(
+def filter_airconditioners(  # kept for backwards compat; prefer resolve_profile()
     devices: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     """Keep only devices that look like air conditioners."""

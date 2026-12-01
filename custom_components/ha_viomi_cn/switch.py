@@ -1,6 +1,7 @@
-"""Switch platform for the Viomi Air Conditioner integration.
+"""Switch platform for the Viomi (云米) integration.
 
-Each entry corresponds to one `ha-mqtt-switch` node in the original flow.
+Builds one switch per :class:`ViomiSwitchDescription` the device profile
+declares, so a new device class needs no changes here.
 """
 from __future__ import annotations
 
@@ -11,37 +12,17 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import (
-    PROP_AI_MODE,
-    PROP_ECO,
-    PROP_LIGHT,
-    PROP_POWER,
-    PROP_SELF_CLEAN,
-    PROP_SLEEP,
-    PROP_VOICE,
-)
 from .entity import ViomiEntity
-
-# (unique key suffix, display name, property)
-SWITCHES: list[tuple[str, str, tuple[int, int]]] = [
-    ("power", "电源", PROP_POWER),
-    ("light", "灯光", PROP_LIGHT),
-    ("sleep", "睡眠模式", PROP_SLEEP),
-    ("voice", "语音开关", PROP_VOICE),
-    # 节能模式要在制冷模式下生效 (per the original flow's comment node)
-    ("eco", "节能模式", PROP_ECO),
-    ("ai_mode", "AI智能", PROP_AI_MODE),
-    ("self_clean", "自清洁", PROP_SELF_CLEAN),
-]
+from .entity_descriptions import ViomiSwitchDescription
 
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
     entities = [
-        ViomiSwitch(coordinator, key, name, prop)
+        ViomiSwitch(coordinator, description)
         for coordinator in entry.runtime_data.coordinators.values()
-        for key, name, prop in SWITCHES
+        for description in coordinator.profile.switches()
     ]
     async_add_entities(entities)
 
@@ -49,20 +30,26 @@ async def async_setup_entry(
 class ViomiSwitch(ViomiEntity, SwitchEntity):
     """Generic boolean property exposed as a switch."""
 
-    def __init__(
-        self, coordinator, key: str, name: str, prop: tuple[int, int]
-    ) -> None:
-        super().__init__(coordinator, key)
-        self._attr_name = name
-        self._prop = prop
+    def __init__(self, coordinator, description: ViomiSwitchDescription) -> None:
+        super().__init__(coordinator, description.key)
+        self._description = description
+        self._attr_name = description.name
+        self._attr_icon = description.icon
+        self._attr_entity_registry_enabled_default = (
+            description.entity_registry_enabled_default
+        )
 
     @property
     def is_on(self) -> bool | None:
-        value = self._value(self._prop)
+        value = self._description.read(self.coordinator.data or {})
         return None if value is None else bool(value)
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        await self.coordinator.async_set_properties({self._prop: True})
+        values = {self._description.prop: self._description.on_value}
+        values.update(self._description.extra_on)
+        await self.coordinator.async_set_properties(values)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        await self.coordinator.async_set_properties({self._prop: False})
+        await self.coordinator.async_set_properties(
+            {self._description.prop: self._description.off_value}
+        )

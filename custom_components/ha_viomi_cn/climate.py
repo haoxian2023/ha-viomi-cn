@@ -1,7 +1,7 @@
-"""Climate platform for the Viomi Air Conditioner integration.
+"""Climate platform for the Viomi (云米) integration.
 
-Equivalent to the original flow's `ha-mqtt-climate` node: power + mode +
-target temperature + fan speed + up/down swing all live on one entity.
+Driven entirely by each profile's :class:`ViomiClimateSpec`, so a new device
+class only has to declare a spec — this module never needs to change.
 """
 from __future__ import annotations
 
@@ -23,28 +23,6 @@ try:
 except ImportError:  # pragma: no cover - extremely old HA fallback
     ATTR_HVAC_MODE = "hvac_mode"
 
-from .const import (
-    FAN_MODE_MAP,
-    FAN_MODE_MAP_REV,
-    HVAC_MODE_MAP,
-    HVAC_MODE_MAP_REV,
-    MAX_TEMP,
-    MIN_TEMP,
-    PROP_FAN_SPEED,
-    PROP_LR_SWING_MODE,
-    PROP_LR_SWING_ON,
-    PROP_MODE,
-    PROP_POWER,
-    PROP_ROOM_TEMP,
-    PROP_TARGET_TEMP,
-    PROP_UD_SWING_MODE,
-    PROP_UD_SWING_ON,
-    TEMP_STEP,
-    UD_SWING_MAP,
-    UD_SWING_MAP_REV,
-    LR_SWING_MAP,
-    LR_SWING_MAP_REV,
-)
 from .entity import ViomiEntity
 
 HA_HVAC_MODES = [
@@ -60,88 +38,108 @@ HA_HVAC_MODES = [
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
-    async_add_entities(
-        ViomiClimate(coordinator)
-        for coordinator in entry.runtime_data.coordinators.values()
-    )
+    entities = []
+    for coordinator in entry.runtime_data.coordinators.values():
+        for index, spec in enumerate(coordinator.profile.climate_specs()):
+            entities.append(ViomiClimate(coordinator, spec, index))
+    async_add_entities(entities)
 
 
 class ViomiClimate(ViomiEntity, ClimateEntity):
-    """The air conditioner itself."""
+    """A Viomi climate device, described by its profile's spec."""
 
     _attr_name = None
     _attr_temperature_unit = UnitOfTemperature.CELSIUS
-    _attr_hvac_modes = HA_HVAC_MODES
-    _attr_fan_modes = list(FAN_MODE_MAP.values())
-    _attr_swing_modes = list(UD_SWING_MAP.values())
-    _attr_swing_horizontal_modes = list(LR_SWING_MAP.values())
-    _attr_min_temp = MIN_TEMP
-    _attr_max_temp = MAX_TEMP
-    _attr_target_temperature_step = TEMP_STEP
-    # Explicitly expose all controls supported by the physical AC.
-    # Home Assistant 2024.2+ requires TURN_ON / TURN_OFF feature flags for
-    # climate.turn_on / climate.turn_off, and climate.toggle is then provided
-    # by ClimateEntity. HVACMode.OFF remains supported as well.
-    _attr_supported_features = (
-        ClimateEntityFeature.TARGET_TEMPERATURE
-        | ClimateEntityFeature.FAN_MODE
-        | ClimateEntityFeature.SWING_MODE
-        | ClimateEntityFeature.SWING_HORIZONTAL_MODE
-        | ClimateEntityFeature.TURN_ON
-        | ClimateEntityFeature.TURN_OFF
-    )
 
-    def __init__(self, coordinator) -> None:
-        super().__init__(coordinator, "climate")
+    def __init__(self, coordinator, spec, index: int = 0) -> None:
+        super().__init__(coordinator, "climate" if index == 0 else f"climate_{index}")
+        self._spec = spec
+
+        self._attr_hvac_modes = [HVACMode.OFF] + [
+            HVACMode(mode) for mode in spec.hvac_map.values() if mode
+        ]
+        self._attr_min_temp = spec.min_temp
+        self._attr_max_temp = spec.max_temp
+        self._attr_target_temperature_step = spec.temp_step
+
+        features = (
+            ClimateEntityFeature.TARGET_TEMPERATURE
+            | ClimateEntityFeature.TURN_ON
+            | ClimateEntityFeature.TURN_OFF
+        )
+        if spec.fan_map:
+            self._attr_fan_modes = list(spec.fan_map.values())
+            features |= ClimateEntityFeature.FAN_MODE
+        if spec.ud_swing_map:
+            self._attr_swing_modes = list(spec.ud_swing_map.values())
+            features |= ClimateEntityFeature.SWING_MODE
+        if spec.lr_swing_map:
+            self._attr_swing_horizontal_modes = list(spec.lr_swing_map.values())
+            features |= ClimateEntityFeature.SWING_HORIZONTAL_MODE
+        self._attr_supported_features = features
+
+    # -- reverse lookups ----------------------------------------------------
+
+    def _reverse(self, mapping: dict[int, str]) -> dict[str, int]:
+        return {label: value for value, label in mapping.items()}
+
+    # -- state --------------------------------------------------------------
 
     @property
     def hvac_mode(self) -> HVACMode:
-        if not self._value(PROP_POWER):
+        if not self._value(self._spec.power):
             return HVACMode.OFF
-        return HVAC_MODE_MAP.get(self._value(PROP_MODE), HVACMode.AUTO)
+        raw = self._value(self._spec.mode)
+        label = self._spec.hvac_map.get(raw)
+        return HVACMode(label) if label else HVACMode.AUTO
 
     @property
     def current_temperature(self) -> float | None:
-        return self._value(PROP_ROOM_TEMP)
+        return self._value(self._spec.current_temp)
 
     @property
     def target_temperature(self) -> float | None:
-        return self._value(PROP_TARGET_TEMP)
+        return self._value(self._spec.target_temp)
 
     @property
     def fan_mode(self) -> str | None:
-        return FAN_MODE_MAP.get(self._value(PROP_FAN_SPEED))
+        return self._spec.fan_map.get(self._value(self._spec.fan_speed))
 
     @property
     def swing_mode(self) -> str | None:
-        return UD_SWING_MAP.get(self._value(PROP_UD_SWING_MODE))
+        return self._spec.ud_swing_map.get(self._value(self._spec.ud_swing_mode))
+
+    @property
+    def swing_horizontal_mode(self) -> str | None:
+        return self._spec.lr_swing_map.get(self._value(self._spec.lr_swing_mode))
+
+    # -- commands -----------------------------------------------------------
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         if hvac_mode == HVACMode.OFF:
             await self.async_turn_off()
             return
-        mode_value = HVAC_MODE_MAP_REV.get(hvac_mode)
+        mode_value = self._reverse(self._spec.hvac_map).get(str(hvac_mode))
         if mode_value is None:
-            raise ValueError(f"Unsupported Viomi HVAC mode: {hvac_mode}")
+            raise ValueError(f"Unsupported HVAC mode: {hvac_mode}")
         await self.coordinator.async_set_properties(
-            {PROP_POWER: True, PROP_MODE: mode_value}
+            {self._spec.power: True, self._spec.mode: mode_value}
         )
 
     async def async_turn_on(self) -> None:
-        """Turn the AC on while retaining its last selected operating mode."""
-        mode = self._value(PROP_MODE)
-        if mode not in HVAC_MODE_MAP:
-            mode = 1  # Auto is the safest fallback for an unknown device value.
+        """Turn on while retaining the last selected operating mode."""
+        mode = self._value(self._spec.mode)
+        if mode not in self._spec.hvac_map:
+            # Auto is the safest fallback for an unknown device value.
+            mode = next(iter(self._spec.hvac_map), 1)
         await self.coordinator.async_set_properties(
-            {PROP_POWER: True, PROP_MODE: mode}
+            {self._spec.power: True, self._spec.mode: mode}
         )
 
     async def async_turn_off(self) -> None:
-        """Turn the AC off."""
-        await self.coordinator.async_set_properties({PROP_POWER: False})
+        await self.coordinator.async_set_properties({self._spec.power: False})
 
     async def async_toggle(self) -> None:
-        """Toggle the AC power state explicitly for voice assistants."""
         if self.hvac_mode == HVACMode.OFF:
             await self.async_turn_on()
         else:
@@ -151,42 +149,38 @@ class ViomiClimate(ViomiEntity, ClimateEntity):
         temperature = kwargs.get(ATTR_TEMPERATURE)
         if temperature is None:
             return
-        temperature = max(MIN_TEMP, min(MAX_TEMP, temperature))
+        temperature = max(
+            self._spec.min_temp, min(self._spec.max_temp, temperature)
+        )
         await self.coordinator.async_set_properties(
-            {PROP_POWER: True, PROP_TARGET_TEMP: temperature}
+            {self._spec.power: True, self._spec.target_temp: temperature}
         )
         hvac_mode = kwargs.get(ATTR_HVAC_MODE)
         if hvac_mode is not None:
             await self.async_set_hvac_mode(hvac_mode)
 
     async def async_set_fan_mode(self, fan_mode: str) -> None:
-        await self.coordinator.async_set_properties(
-            {PROP_FAN_SPEED: FAN_MODE_MAP_REV[fan_mode]}
-        )
+        if self._spec.fan_speed is None:
+            return
+        value = self._reverse(self._spec.fan_map)[fan_mode]
+        await self.coordinator.async_set_properties({self._spec.fan_speed: value})
 
     async def async_set_swing_mode(self, swing_mode: str) -> None:
-        mode_value = UD_SWING_MAP_REV[swing_mode]
-        await self.coordinator.async_set_properties(
-            {
-                PROP_UD_SWING_MODE: mode_value,
-                # Modes 6-8 are actual sweeping motions; 0-5 are fixed
-                # louvre positions - this mirrors the original flow's
-                # "swing = mode > 5" derivation.
-                PROP_UD_SWING_ON: mode_value > 5,
-            }
-        )
-
-    @property
-    def swing_horizontal_mode(self) -> str | None:
-        return LR_SWING_MAP.get(self._value(PROP_LR_SWING_MODE))
+        if self._spec.ud_swing_mode is None:
+            return
+        value = self._reverse(self._spec.ud_swing_map)[swing_mode]
+        values: dict[tuple[int, int], Any] = {self._spec.ud_swing_mode: value}
+        if self._spec.ud_swing_on is not None:
+            # Values above the threshold are real sweeps; the rest are fixed
+            # louvre positions. Mirrors the original flow's derivation.
+            values[self._spec.ud_swing_on] = value > self._spec.swing_sweep_threshold
+        await self.coordinator.async_set_properties(values)
 
     async def async_set_swing_horizontal_mode(self, swing_horizontal_mode: str) -> None:
-        mode_value = LR_SWING_MAP_REV[swing_horizontal_mode]
-        await self.coordinator.async_set_properties(
-            {
-                PROP_LR_SWING_MODE: mode_value,
-                # Modes 6-9 are actual sweeping motions; 0-5 are fixed
-                # louvre positions. Keep the dedicated swing flag in sync.
-                PROP_LR_SWING_ON: mode_value > 5,
-            }
-        )
+        if self._spec.lr_swing_mode is None:
+            return
+        value = self._reverse(self._spec.lr_swing_map)[swing_horizontal_mode]
+        values: dict[tuple[int, int], Any] = {self._spec.lr_swing_mode: value}
+        if self._spec.lr_swing_on is not None:
+            values[self._spec.lr_swing_on] = value > self._spec.swing_sweep_threshold
+        await self.coordinator.async_set_properties(values)

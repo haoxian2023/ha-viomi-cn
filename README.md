@@ -53,17 +53,59 @@ Home Assistant 自定义集成：把**云米（Viomi）**家电接入 Home Assis
 
 ## 支持的设备
 
-目前主要针对**云米空调**做了完整适配（`viomi.aircondition.*` / `viot.aircondition.*`）：
+登录后会列出账号下的**全部设备**，由你自由勾选要接入哪些。每台设备由一个
+**设备组件（profile）** 驱动，组件决定这台设备会生成哪些实体。
 
-- 开关机、制冷 / 制热 / 除湿 / 送风 / 自动
-- 目标温度（16–31 ℃，0.5 ℃ 步进）
-- 风速档位（自动 / 静音 / 低速 / 中速 / 高速 / 超强）
-- 上下扫风、左右扫风（含定格与扫风模式）
-- 节能模式、睡眠模式、AI 智能、自清洁、灯光、语音开关
-- 新风功能、室内温度
+| 组件 | 覆盖设备 | 状态 |
+| --- | --- | --- |
+| `云米空调` | `viomi.aircondition.*`、`viot.aircondition.*` | 完整支持 |
+| `通用设备` | 其他所有设备 | 通过自定义实体手动接入 |
 
-其他品类的设备（晾衣架、管线机等）在设备列表中可见，但实体支持程度有限，
-欢迎提交 issue 或 PR 补充属性映射。
+**云米空调**提供：开关机、制冷/制热/除湿/送风/自动、目标温度（16–31 ℃，
+0.5 ℃ 步进）、风速档位、上下/左右扫风、节能、睡眠、AI 智能、自清洁、灯光、
+语音开关、新风功能、室内温度。
+
+**通用设备**不预设任何实体，但可以在选项里用 JSON 为它声明实体，例如把
+晾衣架、净水器的某个属性接成传感器或开关——**无需改代码**：
+
+```json
+{
+  "1000000000": [
+    {"platform": "sensor", "name": "电量", "prop": [4, 1],
+     "device_class": "battery", "unit_of_measurement": "%"},
+    {"platform": "switch", "name": "童锁", "prop": [5, 1]}
+  ]
+}
+```
+
+支持 `sensor`、`binary_sensor`、`switch`、`select`、`button` 五种实体类型，
+`prop` 为 `[siid, piid]`。
+
+## 扩展新设备（欢迎 PR）
+
+组件化设计让新增设备类型只需**新建一个文件**，不用改动平台代码。
+在 `custom_components/ha_viomi_cn/devices/` 下添加模块即可：
+
+```python
+from ..device_profile import ViomiDeviceProfile, register_profile
+from ..entity_descriptions import ViomiSensorDescription, ViomiSwitchDescription
+
+
+@register_profile
+class AirerProfile(ViomiDeviceProfile):
+    device_type = "airer"
+    display_name = "云米晾衣架"
+    models = ("viomi.airer.",)
+
+    def sensors(self):
+        return [ViomiSensorDescription(key="status", name="状态", prop=(2, 1))]
+
+    def switches(self):
+        return [ViomiSwitchDescription(key="light", name="照明", prop=(3, 1))]
+```
+
+保存后重启，该设备就会显示为「云米晾衣架」，轮询属性和实体自动生成。
+详见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
 ## 工作原理
 
