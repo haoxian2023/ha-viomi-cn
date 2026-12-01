@@ -4,12 +4,7 @@
   "render_readme": true,
   "zip_release": false,
   "hide_default_branch": false,
-  "domains": [
-    "climate",
-    "sensor",
-    "binary_sensor",
-    "switch",
-    "select",
-    "button"
-  ]
+  "content_in_root": false,
+  "country": ["CN"],
+  "domains": ["climate", "sensor", "binary_sensor", "switch", "select", "button"]
 }
