@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# 虚拟环境
+venv/
+.venv/
+env/
+
+# 凭据与本地配置 —— 切勿提交
+.viomi_credentials.json
+*.credentials.json
+secrets.yaml
+.env
+.env.*
+
+# 抓包 / 调试产物（可能含 token、手机号、MAC、内网 IP）
+analysis/
+*.har
+*.har.gz
+login_flow.txt
+captures/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 测试与构建
+.pytest_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/

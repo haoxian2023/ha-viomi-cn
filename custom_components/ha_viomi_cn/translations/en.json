@@ -1,0 +1,59 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Sign in to your Viomi account",
+        "description": "Enter the mobile number and password bound to your Viomi app. After signing in you can pick which air conditioners to import into Home Assistant - no packet capture needed.",
+        "data": {
+          "mobile": "Mobile number",
+          "password": "Password",
+          "api_url": "API URL (leave default)"
+        }
+      },
+      "device": {
+        "title": "Pick air conditioners to import",
+        "description": "Signed in. {count} air conditioner(s) found on this account. Select the ones to import into Home Assistant (one or many).",
+        "data": {
+          "devices": "Air conditioners"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Sign in again",
+        "description": "The session for {mobile} expired. Enter the password to sign in again.",
+        "data": {
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "invalid_credentials": "Wrong mobile number or password",
+      "login_failed": "Login failed, please retry later",
+      "no_aircon": "No air conditioner found on this account",
+      "no_device_selected": "Select at least one air conditioner",
+      "cannot_connect": "Could not connect to Viomi's server",
+      "unknown": "Unexpected error"
+    },
+    "abort": {
+      "already_configured": "This account is already configured",
+      "reauth_successful": "Re-authentication successful"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Manage imported air conditioners",
+        "description": "{count} air conditioner(s) found on this account. Check the ones to import into Home Assistant; uncheck to remove them from HA (device data is not affected).",
+        "data": {
+          "devices": "Air conditioners"
+        }
+      }
+    },
+    "error": {
+      "no_device_selected": "Select at least one air conditioner",
+      "device_fetch_failed": "Could not fetch the device list; showing the saved devices"
+    },
+    "abort": {
+      "no_aircon": "No air conditioner found on this account"
+    }
+  }
+}

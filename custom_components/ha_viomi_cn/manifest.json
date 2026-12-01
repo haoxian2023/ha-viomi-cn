@@ -1,0 +1,11 @@
+{
+  "domain": "ha_viomi_cn",
+  "name": "Viomi CN (云米家电)",
+  "codeowners": [],
+  "config_flow": true,
+  "documentation": "https://github.com/yourname/ha-viomi-cn",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/yourname/ha-viomi-cn/issues",
+  "requirements": [],
+  "version": "2.2.0"
+}
