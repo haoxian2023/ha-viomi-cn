@@ -2,9 +2,16 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![HACS](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://github.com/hacs/integration)
+[![Release](https://img.shields.io/github/v/release/haoxian2023/ha-viomi-cn)](https://github.com/haoxian2023/ha-viomi-cn/releases)
+[![hassfest](https://img.shields.io/badge/hassfest-validated-brightgreen.svg)](https://developers.home-assistant.io/blog/2020/04/16/hassfest/)
+
 Home Assistant custom integration that brings **Viomi (云米)** appliances into Home Assistant.
 
 > Unofficial integration. It talks to Viomi's cloud RPC endpoint and is not affiliated with Viomi.
+
+[![Open your Home Assistant instance and open a repository inside HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=haoxian2023&repository=ha-viomi-cn&category=integration)
 
 ## Why this exists
 
@@ -29,11 +36,18 @@ machines and kettles.
 
 ## Installation
 
-### HACS (custom repository)
+### HACS
 
-1. HACS → Integrations → `⋮` (top right) → Custom repositories
-2. Add this repository's URL, category `Integration`
-3. Install, then restart Home Assistant
+This repository is not yet listed in the HACS default store, so add it as a
+**custom repository**:
+
+1. HACS → Integrations → `⋮` (top right) → **Custom repositories**
+2. Repository: `https://github.com/haoxian2023/ha-viomi-cn`
+3. Category: **Integration**
+4. Search for **Viomi CN** in HACS and install it
+5. Restart Home Assistant
+
+Or use the button above to jump straight to the HACS repository dialog.
 
 ### Manual
 
@@ -44,6 +58,8 @@ Copy the `custom_components/ha_viomi_cn` directory into your HA config directory
 ```
 
 Then restart Home Assistant.
+
+> Requires Home Assistant **2024.6.0** or newer.
 
 ## Configuration
 
@@ -148,11 +164,27 @@ Two CLI helpers ship in `custom_components/ha_viomi_cn/tools/`:
 - `viomi_cli.py` — standalone login / RPC tool for troubleshooting the cloud side
 - `extract_har.py` — pull requests out of a HAR capture and **sanitise** them
 
+## Project status
+
+- Versioning follows the `vMAJOR.MINOR.PATCH` tags published under
+  [Releases](https://github.com/haoxian2023/ha-viomi-cn/releases).
+- HACS inclusion checklist is satisfied (brand assets, `hacs.json`, `manifest.json`,
+  license, topics, releases). Listing in the HACS **default** store additionally needs
+  a pull request to [hacs/default](https://github.com/hacs/default).
+
+## Contributing
+
+Issues and pull requests are welcome. Two things make a PR much easier to review:
+
+1. **New device type** — one module under `devices/`, no platform changes.
+2. **New property** — extend the existing profile's description list.
+
+Never paste tokens, phone numbers, device MACs or family IDs into an issue.
+
 ## Disclaimer
 
 - Uses an **undocumented** Viomi cloud API; it may break at any time.
-- For your own account and devices only. Never paste tokens, phone numbers, device MACs
-  or family IDs into issues.
+- For your own account and devices only.
 - No warranty. Use at your own risk.
 
 ## License

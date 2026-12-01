@@ -2,9 +2,16 @@
 
 [English](README.md) | **简体中文**
 
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![HACS](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://github.com/hacs/integration)
+[![Release](https://img.shields.io/github/v/release/haoxian2023/ha-viomi-cn)](https://github.com/haoxian2023/ha-viomi-cn/releases)
+[![hassfest](https://img.shields.io/badge/hassfest-validated-brightgreen.svg)](https://developers.home-assistant.io/blog/2020/04/16/hassfest/)
+
 Home Assistant 自定义集成：把**云米（Viomi）**家电接入 Home Assistant。
 
 > 非官方集成，通过云米云服务的 RPC 接口工作，与云米官方无关。
+
+[![在 Home Assistant 中打开本仓库](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=haoxian2023&repository=ha-viomi-cn&category=integration)
 
 ## 为什么做这个
 
@@ -26,13 +33,19 @@ Home Assistant 自定义集成：把**云米（Viomi）**家电接入 Home Assis
 
 ## 安装
 
-### 方式一：HACS 自定义仓库
+### HACS
 
-1. HACS → 集成 → 右上角 `⋮` → 自定义仓库
-2. 填本仓库 URL，类别选 `Integration`
-3. 安装后重启 Home Assistant
+本仓库尚未进入 HACS 默认商店，请以**自定义仓库**方式添加：
 
-### 方式二：手动安装
+1. HACS → 集成 → 右上角 `⋮` → **自定义仓库**
+2. 仓库地址填 `https://github.com/haoxian2023/ha-viomi-cn`
+3. 类别选 **Integration**
+4. 在 HACS 中搜索 **Viomi CN** 并安装
+5. 重启 Home Assistant
+
+也可直接点上方按钮跳转到 HACS 的仓库添加对话框。
+
+### 手动安装
 
 把 `custom_components/ha_viomi_cn` 整个目录复制到 HA 配置目录：
 
@@ -41,6 +54,8 @@ Home Assistant 自定义集成：把**云米（Viomi）**家电接入 Home Assis
 ```
 
 然后重启 Home Assistant。
+
+> 需要 Home Assistant **2024.6.0** 或更高版本。
 
 ## 配置
 
@@ -143,11 +158,27 @@ logger:
 - `viomi_cli.py` —— 独立于 HA 的登录 / RPC 工具，便于排查云端问题
 - `extract_har.py` —— 从 HAR 抓包中提取请求，并自动**脱敏**
 
+## 项目状态
+
+- 版本号对应 [Releases](https://github.com/haoxian2023/ha-viomi-cn/releases) 里的
+  `vMAJOR.MINOR.PATCH` 标签。
+- HACS 收录清单已满足（品牌资源、`hacs.json`、`manifest.json`、许可证、话题、
+  Release）。进入 HACS **默认商店**还需向
+  [hacs/default](https://github.com/hacs/default) 提交一个 PR。
+
+## 贡献
+
+欢迎 issue 与 PR。两类 PR 最容易合并：
+
+1. **新增设备类型** —— 在 `devices/` 加一个模块，平台代码不用动。
+2. **补充属性** —— 扩展已有组件的描述列表。
+
+请不要在 issue 中粘贴 token、手机号、设备 MAC、家庭 ID 等个人信息。
+
 ## 免责声明
 
 - 使用**非公开**的云米云端接口，接口随时可能变更导致集成失效。
-- 请仅用于自己的账号与设备。不要在 issue 中粘贴 token、手机号、设备 MAC、
-  家庭 ID 等个人信息。
+- 请仅用于自己的账号与设备。
 - 不提供任何担保，使用风险自负。
 
 ## License
